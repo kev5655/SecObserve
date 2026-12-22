@@ -544,6 +544,68 @@ class TestAssessmentWebhookEvents(BaseTestCase):
         self.assertEqual({"comment": {"old": "Set by parser", "new": "edited comment"}}, audit_event.changes)
 
 
+class TestSaveAssessmentAutoApprovedServiceAccount(BaseTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        call_command("loaddata", "unittests/fixtures/unittests_fixtures.json", verbosity=0)
+        product = Product.objects.get(pk=1)
+        product.assessments_need_approval = True
+        product.save()
+        self.observation = Observation.objects.get(pk=4)
+
+    def _save_assessment(self) -> Observation_Log:
+        save_assessment(
+            observation=self.observation,
+            new_severity=Severity.SEVERITY_HIGH,
+            new_status=None,
+            new_priority=None,
+            new_priority_changed=False,
+            comment="comment",
+            new_vex_justification=None,
+            new_vex_remediations=None,
+            new_risk_acceptance_expiry_date=None,
+        )
+        return Observation_Log.objects.filter(observation=self.observation).latest("id")
+
+    @patch("application.core.services.assessment.propagate_assessment")
+    @patch("application.core.services.assessment.push_observation_to_issue_tracker")
+    @patch("application.core.services.assessment.check_security_gate")
+    @patch("application.core.services.assessment.Rule_Engine")
+    @patch("application.core.services.assessment.send_assessment_approval_notification")
+    @patch("application.core.services.assessment.get_current_user")
+    def test_service_account_with_assessments_auto_approved(self, mock_user, mock_send, *_mocks) -> None:
+        mock_user.return_value = User.objects.create_user(
+            username="sa_auto", is_service_account=True, assessments_auto_approved=True
+        )
+
+        observation_log = self._save_assessment()
+
+        self.assertEqual(Assessment_Status.ASSESSMENT_STATUS_AUTO_APPROVED, observation_log.assessment_status)
+        self.observation.refresh_from_db()
+        self.assertEqual(Severity.SEVERITY_HIGH, self.observation.current_severity)
+        mock_send.assert_not_called()
+
+    @patch("application.core.services.assessment.send_assessment_approval_notification")
+    @patch("application.core.services.assessment.get_current_user")
+    def test_service_account_without_assessments_auto_approved(self, mock_user, _mock_send) -> None:
+        mock_user.return_value = User.objects.create_user(username="sa_approval", is_service_account=True)
+
+        observation_log = self._save_assessment()
+
+        self.assertEqual(Assessment_Status.ASSESSMENT_STATUS_NEEDS_APPROVAL, observation_log.assessment_status)
+
+    @patch("application.core.services.assessment.send_assessment_approval_notification")
+    @patch("application.core.services.assessment.get_current_user")
+    def test_regular_user_with_assessments_auto_approved(self, mock_user, _mock_send) -> None:
+        mock_user.return_value = User.objects.create_user(
+            username="regular_auto", password="x", assessments_auto_approved=True
+        )
+
+        observation_log = self._save_assessment()
+
+        self.assertEqual(Assessment_Status.ASSESSMENT_STATUS_NEEDS_APPROVAL, observation_log.assessment_status)
+
+
 class TestSaveAssessmentExpiryDateApproval(BaseTestCase):
     def setUp(self) -> None:
         super().setUp()

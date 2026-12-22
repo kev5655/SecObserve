@@ -85,6 +85,7 @@ class UserListSerializer(UserNameSerializer):
             "is_external",
             "is_service_account",
             "instance_role",
+            "assessments_auto_approved",
             "setting_theme",
             "setting_list_size",
             "setting_package_info_preference",
@@ -111,6 +112,7 @@ class UserListSerializer(UserNameSerializer):
             data.pop("is_external")
             data.pop("is_service_account")
             data.pop("instance_role")
+            data.pop("assessments_auto_approved")
             data.pop("setting_theme")
             data.pop("setting_list_size")
             data.pop("setting_package_info_preference")
@@ -177,6 +179,7 @@ class UserSerializer(UserListSerializer):
             "is_external",
             "is_service_account",
             "instance_role",
+            "assessments_auto_approved",
             "setting_theme",
             "setting_list_size",
             "setting_package_info_preference",
@@ -269,6 +272,7 @@ class UserUpdateSerializer(ModelSerializer):
             "is_external",
             "is_service_account",
             "instance_role",
+            "assessments_auto_approved",
         ]
 
     def validate_is_external(self, value: bool) -> bool:
@@ -282,11 +286,13 @@ class UserUpdateSerializer(ModelSerializer):
         return value
 
     def validate(self, attrs: dict) -> dict:
+        is_service_account = attrs.get(
+            "is_service_account", self.instance.is_service_account if self.instance else False
+        )
+        if attrs.get("assessments_auto_approved") and not is_service_account:
+            raise ValidationError("Only assessments of service accounts can be auto approved")
         instance_role = attrs.get("instance_role")
         if instance_role is not None:
-            is_service_account = attrs.get(
-                "is_service_account", self.instance.is_service_account if self.instance else False
-            )
             if not is_service_account:
                 raise ValidationError("Only service accounts can have an instance role")
             if instance_role == Roles.Owner:

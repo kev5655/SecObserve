@@ -99,6 +99,7 @@ def save_assessment(  # pylint: disable=too-many-arguments, too-many-locals
         Assessment_Status.ASSESSMENT_STATUS_NEEDS_APPROVAL
         if _get_assessments_need_approval(observation.product)
         and not propagated_from
+        and not _current_user_assessments_auto_approved()
         and (
             (log_severity and log_severity != observation.current_severity)
             or (log_status and log_status != observation.current_status and new_status != Status.STATUS_IN_REVIEW)
@@ -257,6 +258,11 @@ def _get_assessments_need_approval(product: Product) -> bool:
     if product.product_group and product.product_group.assessments_need_approval:
         return True
     return product.assessments_need_approval
+
+
+def _current_user_assessments_auto_approved() -> bool:
+    user = get_current_user()
+    return bool(user and user.is_service_account and user.assessments_auto_approved)
 
 
 def remove_assessment(

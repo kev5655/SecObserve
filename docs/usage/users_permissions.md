@@ -90,6 +90,7 @@ Superusers can delegate some of their tasks to other users with instance permiss
 * Roles from memberships still count, the highest role wins.
 * Owner is not available as instance role.
 * Only service accounts can have an instance role.
+* Superusers can switch on **Assessments auto approved** for a service account. Its assessments are then auto approved, even if the product or product group requires an approval, see [Approvals](assess_observations.md#approvals). Only service accounts can have this flag.
 * A Maintainer instance role can also configure the designated approvers of every product, like a Maintainer of that product.
 * The instance role does not cover data without a product (general rules, imported VEX documents, VEX counters, global webhooks) and settings. Global webhooks and settings stay with superusers, the others need an [instance permission](#instance-permissions). It does not make the service account a member of the products, e.g. it receives no product notifications.
 * Otherwise a service account behaves like any other user: it is internal or external, can be a superuser if needed, and can be a member of products, product groups and authorization groups.
