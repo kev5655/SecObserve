@@ -446,6 +446,7 @@ class TestObservationsBulkActionsPotentialDuplicates(BaseTestCase):
         self.product.assessments_need_approval = True
         self.product.save()
         assessed, counterpart = self._create_group(2)
+        assessment_user_mock.return_value = User.objects.create(username="bulk_assessor@example.com")
         self._assess([assessed], Status.STATUS_FALSE_POSITIVE, self.product)
         approver = User.objects.create(username="bulk_approver@example.com", is_superuser=True)
         assessment_user_mock.return_value = approver
@@ -501,6 +502,7 @@ class TestObservationsBulkActionsPotentialDuplicates(BaseTestCase):
         self.product.assessments_need_approval = True
         # The gate passes after the second of three approvals
         _, *assessed = self._create_group_with_failed_security_gate()
+        assessment_user_mock.return_value = User.objects.create(username="bulk_assessor@example.com")
         self._assess(assessed, Status.STATUS_FALSE_POSITIVE, self.product)
         approver = User.objects.create(username="bulk_approver@example.com", is_superuser=True)
         assessment_user_mock.return_value = approver
