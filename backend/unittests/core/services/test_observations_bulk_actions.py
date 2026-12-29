@@ -79,6 +79,7 @@ class TestObservationsBulkActions(BaseTestCase):
                 new_vex_justification=VEX_Justification.JUSTIFICATION_COMPONENT_NOT_PRESENT,
                 new_vex_remediations="remediation",
                 new_risk_acceptance_expiry_date=date(2024, 7, 1),
+                new_risk_acceptance_expiry_date_changed=True,
                 propagated_from=None,
                 rule_engine=rule_engine,
                 defer_security_gate=True,
@@ -93,6 +94,7 @@ class TestObservationsBulkActions(BaseTestCase):
                 new_vex_justification=VEX_Justification.JUSTIFICATION_COMPONENT_NOT_PRESENT,
                 new_vex_remediations="remediation",
                 new_risk_acceptance_expiry_date=date(2024, 7, 1),
+                new_risk_acceptance_expiry_date_changed=True,
                 propagated_from=None,
                 rule_engine=rule_engine,
                 defer_security_gate=True,
@@ -446,6 +448,7 @@ class TestObservationsBulkActionsPotentialDuplicates(BaseTestCase):
         self.product.assessments_need_approval = True
         self.product.save()
         assessed, counterpart = self._create_group(2)
+        assessment_user_mock.return_value = User.objects.create(username="bulk_assessor@example.com")
         self._assess([assessed], Status.STATUS_FALSE_POSITIVE, self.product)
         approver = User.objects.create(username="bulk_approver@example.com", is_superuser=True)
         assessment_user_mock.return_value = approver
@@ -501,6 +504,7 @@ class TestObservationsBulkActionsPotentialDuplicates(BaseTestCase):
         self.product.assessments_need_approval = True
         # The gate passes after the second of three approvals
         _, *assessed = self._create_group_with_failed_security_gate()
+        assessment_user_mock.return_value = User.objects.create(username="bulk_assessor@example.com")
         self._assess(assessed, Status.STATUS_FALSE_POSITIVE, self.product)
         approver = User.objects.create(username="bulk_approver@example.com", is_superuser=True)
         assessment_user_mock.return_value = approver

@@ -90,6 +90,7 @@ class TestLastAssessmentStatusFilter(BaseTestCase):
         assessment_status: str,
         minute: int,
         propagated_from: Observation_Log | None = None,
+        approval_date: datetime | None = None,
     ) -> Observation_Log:
         observation_log = Observation_Log.objects.create(
             observation_id=observation_id,
@@ -97,6 +98,7 @@ class TestLastAssessmentStatusFilter(BaseTestCase):
             comment="comment",
             assessment_status=assessment_status,
             propagated_from=propagated_from,
+            approval_date=approval_date,
         )
         # created is set automatically when the log is created
         Observation_Log.objects.filter(pk=observation_log.pk).update(
@@ -117,6 +119,24 @@ class TestLastAssessmentStatusFilter(BaseTestCase):
                     {"last_assessment_status": value}, queryset=Observation.objects.order_by("id")
                 ).qs
                 self.assertEqual(expected, [observation.pk for observation in observations])
+
+    def test_assessment_with_waived_approval_replaces_the_previous_assessment(self) -> None:
+        self._create_log(4, Assessment_Status.ASSESSMENT_STATUS_REJECTED, 3)
+        self._create_log(
+            4,
+            Assessment_Status.ASSESSMENT_STATUS_AUTO_APPROVED,
+            4,
+            approval_date=datetime(2026, 3, 10, 12, 4, tzinfo=timezone.utc),
+        )
+        # A later log of an import does not hide it
+        self._create_log(4, Assessment_Status.ASSESSMENT_STATUS_AUTO_APPROVED, 5)
+
+        for value in (Assessment_Status.ASSESSMENT_STATUS_REJECTED, Assessment_Status.ASSESSMENT_STATUS_REMOVED):
+            with self.subTest(last_assessment_status=value):
+                observations = ObservationFilter(
+                    {"last_assessment_status": value}, queryset=Observation.objects.order_by("id")
+                ).qs
+                self.assertNotIn(4, [observation.pk for observation in observations])
 
     def test_auto_approved_is_not_offered(self) -> None:
         observation_filter = ObservationFilter(

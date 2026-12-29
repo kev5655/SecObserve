@@ -1,4 +1,5 @@
 import { Divider, Typography } from "@mui/material";
+import { Fragment } from "react";
 import {
     BooleanInput,
     DeleteButton,
@@ -33,6 +34,7 @@ const UserEdit = () => {
         // hidden inputs stay in the form state, so a regular user must not keep a chosen role
         if (!data.is_service_account) {
             data.instance_role = null;
+            data.assessments_auto_approved = false;
         }
         return data;
     };
@@ -62,12 +64,19 @@ const UserEdit = () => {
                 <FormDataConsumer>
                     {({ formData }) =>
                         formData.is_service_account && (
-                            <SelectInput
-                                source="instance_role"
-                                label="Instance role"
-                                choices={INSTANCE_ROLE_CHOICES}
-                                emptyText="No instance role"
-                            />
+                            <Fragment>
+                                <SelectInput
+                                    source="instance_role"
+                                    label="Instance role"
+                                    choices={INSTANCE_ROLE_CHOICES}
+                                    emptyText="No instance role"
+                                />
+                                <BooleanInput
+                                    source="assessments_auto_approved"
+                                    label="Assessments auto approved"
+                                    helperText="Assessments of this service account need no approval"
+                                />
+                            </Fragment>
                         )
                     }
                 </FormDataConsumer>

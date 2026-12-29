@@ -175,3 +175,49 @@ class TestInstanceRole(BaseTestCase):
         self.assertFalse(User(instance_role=Roles.Upload).can_access_all_products)
         self.assertTrue(User(instance_role=Roles.Upload, is_superuser=True).can_access_all_products)
         self.assertFalse(User().can_access_all_products)
+
+
+class TestAssessmentsAutoApproved(BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.superuser = User.objects.create_user(username="admin_aa_test", password="x", is_superuser=True)
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.superuser)
+
+    def test_create_service_account_with_assessments_auto_approved(self):
+        response = self.client.post(
+            "/api/users/", {"username": "sa", "is_service_account": True, "assessments_auto_approved": True}, "json"
+        )
+
+        self.assertEqual(201, response.status_code, response.content)
+        self.assertTrue(User.objects.get(username="sa").assessments_auto_approved)
+
+    def test_assessments_auto_approved_only_for_service_accounts(self):
+        response = self.client.post("/api/users/", {"username": "regular", "assessments_auto_approved": True}, "json")
+        self.assertEqual(400, response.status_code)
+        self.assertIn("Only assessments of service accounts can be auto approved", response.content.decode())
+
+        user = User.objects.create_user(username="regular2", password="x")
+        response = self.client.patch(f"/api/users/{user.pk}/", {"assessments_auto_approved": True}, "json")
+        self.assertEqual(400, response.status_code)
+        self.assertIn("Only assessments of service accounts can be auto approved", response.content.decode())
+
+    def test_assessments_auto_approved_switch_on_and_off(self):
+        user = User.objects.create_user(username="sa", is_service_account=True)
+
+        for value in (True, False):
+            response = self.client.patch(f"/api/users/{user.pk}/", {"assessments_auto_approved": value}, "json")
+            self.assertEqual(200, response.status_code, response.content)
+            user.refresh_from_db()
+            self.assertEqual(value, user.assessments_auto_approved)
+
+    def test_assessments_auto_approved_hidden_from_other_users(self):
+        user = User.objects.create_user(username="sa", is_service_account=True, assessments_auto_approved=True)
+        regular = User.objects.create_user(username="regular", password="x")
+        client = APIClient()
+        client.force_authenticate(user=regular)
+
+        response = client.get(f"/api/users/{user.pk}/")
+
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertNotIn("assessments_auto_approved", response.json())

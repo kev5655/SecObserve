@@ -163,6 +163,11 @@ const UserComponent = () => {
                                                 <SelectField source="instance_role" choices={ROLE_CHOICES} />
                                             </Labeled>
                                         )}
+                                        {user.is_service_account && (
+                                            <Labeled label="Assessments auto approved">
+                                                <BooleanField source="assessments_auto_approved" />
+                                            </Labeled>
+                                        )}
                                     </Stack>
                                 </Paper>
                                 <Paper sx={{ marginBottom: 1, padding: 2, width: "100%", height: "100%" }}>

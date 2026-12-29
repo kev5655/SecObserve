@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Optional
 
 from application.access_control.models import User
@@ -35,6 +35,7 @@ def create_observation_log(  # pylint: disable=too-many-arguments
     assessment_status: str,
     risk_acceptance_expiry_date: Optional[date],
     propagated_from: Optional[Observation_Log] = None,
+    approval_date: Optional[datetime] = None,
     general_rule: Optional[Rule] = None,
     general_rule_rego: Optional[Rule] = None,
     product_rule: Optional[Rule] = None,
@@ -59,6 +60,7 @@ def create_observation_log(  # pylint: disable=too-many-arguments
         vex_statement=observation.vex_statement,
         risk_acceptance_expiry_date=risk_acceptance_expiry_date,
         propagated_from=propagated_from,
+        approval_date=approval_date,
     )
     observation_log.save()
 

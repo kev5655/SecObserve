@@ -454,12 +454,14 @@ class ObservationFilter(FilterSet):
     ) -> QuerySet:
         # name is used as a positional argument
         # Logs of imports, rules and VEX statements are auto approved, they would hide the status of the last
-        # assessment. Propagated assessments are auto approved as well, but they replace the previous assessment.
+        # assessment. Propagated assessments and assessments with a waived approval (approval date set) are auto
+        # approved as well, but they replace the previous assessment.
         last_status = (
             Observation_Log.objects.filter(observation=OuterRef("pk"))
             .exclude(
                 assessment_status=Assessment_Status.ASSESSMENT_STATUS_AUTO_APPROVED,
                 propagated_from__isnull=True,
+                approval_date__isnull=True,
             )
             .order_by("-created", "-id")
             .values("assessment_status")[:1]
