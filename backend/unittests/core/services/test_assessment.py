@@ -581,9 +581,27 @@ class TestSaveAssessmentAutoApprovedServiceAccount(BaseTestCase):
         observation_log = self._save_assessment()
 
         self.assertEqual(Assessment_Status.ASSESSMENT_STATUS_AUTO_APPROVED, observation_log.assessment_status)
+        self.assertIsNotNone(observation_log.approval_date)
         self.observation.refresh_from_db()
         self.assertEqual(Severity.SEVERITY_HIGH, self.observation.current_severity)
         mock_send.assert_not_called()
+
+    @patch("application.core.services.assessment.propagate_assessment")
+    @patch("application.core.services.assessment.push_observation_to_issue_tracker")
+    @patch("application.core.services.assessment.check_security_gate")
+    @patch("application.core.services.assessment.Rule_Engine")
+    @patch("application.core.services.assessment.get_current_user")
+    def test_service_account_with_assessments_auto_approved_no_approval_needed(self, mock_user, *_mocks) -> None:
+        mock_user.return_value = User.objects.create_user(
+            username="sa_auto", is_service_account=True, assessments_auto_approved=True
+        )
+        self.observation.product.assessments_need_approval = False
+        self.observation.product.save()
+
+        observation_log = self._save_assessment()
+
+        self.assertEqual(Assessment_Status.ASSESSMENT_STATUS_AUTO_APPROVED, observation_log.assessment_status)
+        self.assertIsNone(observation_log.approval_date)
 
     @patch("application.core.services.assessment.send_assessment_approval_notification")
     @patch("application.core.services.assessment.get_current_user")

@@ -99,11 +99,9 @@ def save_assessment(  # pylint: disable=too-many-arguments, too-many-locals
         not new_risk_acceptance_expiry_date and observation.risk_acceptance_expiry_date is not None
     )
 
-    assessment_status = (
-        Assessment_Status.ASSESSMENT_STATUS_NEEDS_APPROVAL
-        if _get_assessments_need_approval(observation.product)
+    approval_needed = bool(
+        _get_assessments_need_approval(observation.product)
         and not propagated_from
-        and not _current_user_assessments_auto_approved()
         and (
             (log_severity and log_severity != observation.current_severity)
             or (log_status and log_status != observation.current_status and new_status != Status.STATUS_IN_REVIEW)
@@ -115,6 +113,11 @@ def save_assessment(  # pylint: disable=too-many-arguments, too-many-locals
                 and (new_status or observation.current_status) == Status.STATUS_RISK_ACCEPTED
             )
         )
+    )
+    approval_waived = approval_needed and _current_user_assessments_auto_approved()
+    assessment_status = (
+        Assessment_Status.ASSESSMENT_STATUS_NEEDS_APPROVAL
+        if approval_needed and not approval_waived
         else Assessment_Status.ASSESSMENT_STATUS_AUTO_APPROVED
     )
 
@@ -150,6 +153,7 @@ def save_assessment(  # pylint: disable=too-many-arguments, too-many-locals
             assessment_status=assessment_status,
             risk_acceptance_expiry_date=log_risk_acceptance_expiry_date,
             propagated_from=propagated_from,
+            approval_date=timezone.now() if approval_waived else None,
         )
 
         if not rule_engine:
