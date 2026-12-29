@@ -4,7 +4,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("access_control", "0025_instance_permission_authorization_group"),
+        ("access_control", "0026_api_token_multiple_created_last_used"),
     ]
 
     operations = [
