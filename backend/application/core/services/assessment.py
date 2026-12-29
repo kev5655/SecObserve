@@ -66,10 +66,13 @@ def save_assessment(  # pylint: disable=too-many-arguments, too-many-locals
     new_vex_justification: Optional[str],
     new_vex_remediations: Optional[str],
     new_risk_acceptance_expiry_date: Optional[date],
+    new_risk_acceptance_expiry_date_changed: bool = True,
     propagated_from: Optional[Observation_Log] = None,
     rule_engine: Optional[Rule_Engine] = None,
     defer_security_gate: bool = False,
 ) -> None:
+    if not new_risk_acceptance_expiry_date_changed:
+        new_risk_acceptance_expiry_date = observation.risk_acceptance_expiry_date
 
     log_severity = new_severity if new_severity and new_severity != observation.current_severity else ""
     log_status = new_status if new_status and new_status != observation.current_status else ""
