@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import TestCase
 
 from application.access_control.models import JWT_Secret, User
@@ -37,6 +38,27 @@ class TestUser(TestCase):
 
         self.assertEqual("user", user.full_name)
         mock.assert_called()
+
+
+class TestUserAssessmentsAutoApprovedDatabaseDefault(TestCase):
+    def test_insert_without_column(self):
+        user = User.objects.create_user(username="user_before_column", password="x")
+        table = User._meta.db_table
+        columns = [
+            field.column
+            for field in User._meta.concrete_fields
+            if field.column not in ("id", "username", "assessments_auto_approved")
+        ]
+        quoted_columns = ", ".join(connection.ops.quote_name(column) for column in columns)
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"INSERT INTO {table} (username, {quoted_columns}) "  # nosec B608
+                f"SELECT %s, {quoted_columns} FROM {table} WHERE id = %s",
+                ["user_without_column", user.pk],
+            )
+
+        self.assertFalse(User.objects.get(username="user_without_column").assessments_auto_approved)
 
 
 class TestJWTSecret(TestCase):

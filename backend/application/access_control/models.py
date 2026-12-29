@@ -59,7 +59,7 @@ class User(AbstractUser, DirtyFieldsMixin):
     is_oidc_user = BooleanField(default=False)
     is_service_account = BooleanField(default=False)
     instance_role = IntegerField(null=True, blank=True)
-    assessments_auto_approved = BooleanField(default=False)
+    assessments_auto_approved = BooleanField(default=False, db_default=False)
 
     notification_ms_teams_webhook = TextField(max_length=2048, blank=True)
     notification_slack_webhook = TextField(max_length=2048, blank=True)
