@@ -1,7 +1,7 @@
 import json
 import os
 import tempfile
-from unittest.mock import call, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
 from django.core.files.base import ContentFile, File
 from django.core.management import call_command
@@ -446,7 +446,7 @@ class TestFileUploadObservations(BaseTestCase):
         return_value={},
     )
     @patch("application.vex.services.vex_engine.VEX_Engine.apply_vex_statements_for_observation")
-    def test_file_upload_observations_cross_scanner_observations_only_for_new_observations(
+    def test_file_upload_observations_cross_scanner_observations_only_read_if_needed(
         self,
         mock_apply_vex_statements_for_observation,
         mock_get_cross_scanner_observations,
@@ -636,7 +636,7 @@ class TestFileUploadObservations(BaseTestCase):
     @patch("application.import_observations.services.import_observations._deduplicate_cross_scanner")
     @patch("application.vex.services.vex_engine.VEX_Engine.apply_vex_statements_for_observation")
     @patch("application.import_observations.parsers.sarif.parser.SARIFParser.get_observations")
-    def test_file_upload_observations_docker_image_tag_changes_identity_hash(
+    def test_file_upload_observations_docker_image_digest_as_tag(
         self,
         mock_get_observations,
         mock_apply_vex_statements_for_observation,
@@ -662,15 +662,67 @@ class TestFileUploadObservations(BaseTestCase):
                 )
             ], "scanner"
 
-        mock_get_observations.side_effect = [imported_observations("1.0"), imported_observations("sha256:abc")]
+        mock_get_observations.side_effect = [
+            imported_observations("1.0"),
+            imported_observations("sha256:abc"),
+            imported_observations("sha256:abc"),
+        ]
 
         self._import_file(product, "unittests/fixtures/data_1/bandit.sarif", "")
-        # A tag with a colon becomes part of the name when the observation is saved and changes its identity hash
-        numbers = self._import_file(product, "unittests/fixtures/data_1/bandit.sarif", "")
+        # A tag with a colon doesn't become part of the name, so the observation is found again by every import
+        for _ in range(2):
+            numbers = self._import_file(product, "unittests/fixtures/data_1/bandit.sarif", "")
+            self.assertEqual((0, 1, 0), numbers[:3])
 
-        self.assertEqual((0, 1, 0), numbers[:3])
         observation = Observation.objects.get(product=product)
+        self.assertEqual("registry.example.com/app", observation.origin_docker_image_name)
         self.assertEqual("registry.example.com/app:sha256:abc", observation.origin_docker_image_name_tag)
+
+    @patch("application.commons.services.global_request.get_current_request")
+    def test_file_upload_observations_docker_image_registry_port(self, mock_get_current_request):
+        mock_get_current_request.return_value = RequestMock(User.objects.get(id=1))
+        product = Product.objects.get(id=1)
+        file_name = "unittests/fixtures/data_1/bandit.sarif"
+
+        self._import_file(product, file_name, "registry:5000/app:1.2")
+        observations = Observation.objects.filter(product=product).order_by("id")
+        observation_ids = list(observations.values_list("pk", flat=True))
+
+        numbers = self._import_file(product, file_name, "registry:5000/app:1.3")
+
+        self.assertEqual((0, 2, 0), numbers[:3])
+        self.assertEqual(observation_ids, list(observations.values_list("pk", flat=True)))
+        self.assertEqual(
+            {("registry:5000/app", "1.3")},
+            set(observations.values_list("origin_docker_image_name", "origin_docker_image_tag")),
+        )
+
+    @patch("application.commons.services.global_request.get_current_request")
+    def test_file_upload_observations_same_identity_hash(self, mock_get_current_request):
+        mock_get_current_request.return_value = RequestMock(User.objects.get(id=1))
+        product = Product.objects.get(id=1)
+        file_name = "unittests/fixtures/data_1/bandit.sarif"
+        self._import_file(product, file_name, "registry:5000/app:1.2")
+
+        unresolved = Observation.objects.filter(product=product, current_status=Status.STATUS_OPEN).first()
+        # Newer than the unresolved one, which is preferred nevertheless
+        resolved = Observation.objects.get(pk=unresolved.pk)
+        resolved.pk = None
+        resolved.parser_status = Status.STATUS_RESOLVED
+        resolved.current_status = Status.STATUS_RESOLVED
+        resolved.save()
+        self.assertEqual(unresolved.identity_hash, resolved.identity_hash)
+
+        numbers = self._import_file(product, file_name, "registry:5000/app:1.3")
+
+        self.assertEqual((0, 2, 0), numbers[:3])
+        for observation, status, tag in (
+            (unresolved, Status.STATUS_OPEN, "1.3"),
+            (resolved, Status.STATUS_RESOLVED, "1.2"),
+        ):
+            observation.refresh_from_db()
+            self.assertEqual(status, observation.current_status)
+            self.assertEqual(tag, observation.origin_docker_image_tag)
 
     @patch("application.commons.services.global_request.get_current_request")
     @patch("application.import_observations.services.import_observations.check_security_gate")
@@ -1182,6 +1234,85 @@ class TestFileUploadObservations(BaseTestCase):
                     sbom=False,
                 )
             )
+
+    @patch("application.import_observations.services.import_observations.archive_uploaded_file")
+    @patch("application.commons.services.global_request.get_current_request")
+    def test_file_upload_archives_file(self, mock_get_current_request, mock_archive_uploaded_file):
+        mock_get_current_request.return_value = RequestMock(User.objects.get(id=1))
+
+        self._import_file(Product.objects.get(id=1), "unittests/fixtures/data_1/bandit.sarif")
+
+        # The scanner of the report, although the import of the licenses has overwritten the local variable
+        vulnerability_check = Vulnerability_Check.objects.get(filename="bandit.sarif")
+        self.assertEqual("Bandit", vulnerability_check.scanner)
+        mock_archive_uploaded_file.assert_called_once_with(
+            Product.objects.get(id=1),
+            Branch.objects.get(id=1),
+            Service.objects.get(product_id=1, name="test_service"),
+            ANY,
+            "bandit.sarif",
+            "Bandit",
+        )
+
+    @patch("application.import_observations.services.import_observations.archive_uploaded_file")
+    @patch("application.commons.services.global_request.get_current_request")
+    def test_file_upload_sbom_archives_file(self, mock_get_current_request, mock_archive_uploaded_file):
+        mock_get_current_request.return_value = RequestMock(User.objects.get(id=1))
+        Settings.objects.update_or_create(id=1, defaults={"feature_license_management": False})
+
+        with open(LICENSES_FILE, "rb") as file:
+            uploaded_file = ContentFile(file.read(), name="licenses_1.json")
+        self._import_sbom(uploaded_file)
+
+        # Without license management the check has no scanner, the name of the parser is used
+        self.assertEqual("", Vulnerability_Check.objects.get(filename="licenses_1.json").scanner)
+        mock_archive_uploaded_file.assert_called_once_with(
+            Product.objects.get(id=1), None, None, uploaded_file, "licenses_1.json", "CycloneDX"
+        )
+
+    @patch("application.import_observations.services.import_observations.archive_uploaded_file")
+    def test_file_upload_rejected_not_archived(self, mock_archive_uploaded_file):
+        with open("unittests/fixtures/data_1/bandit.sarif", "rb") as file:
+            uploaded_file = ContentFile(file.read(), name="bandit.sarif")
+
+        with self.assertRaises(ValidationError):
+            self._import_sbom(uploaded_file)
+
+        mock_archive_uploaded_file.assert_not_called()
+
+    @patch("application.import_observations.services.import_observations.archive_uploaded_file")
+    @patch("application.commons.services.global_request.get_current_request")
+    def test_file_upload_empty_list_archives_file(self, mock_get_current_request, mock_archive_uploaded_file):
+        mock_get_current_request.return_value = RequestMock(User.objects.get(id=1))
+
+        self._import_empty_list("drheader.json")
+
+        mock_archive_uploaded_file.assert_called_once_with(
+            Product.objects.get(id=1),
+            Branch.objects.get(id=1),
+            Service.objects.get(product_id=1, name="test_service"),
+            ANY,
+            "drheader.json",
+            "",
+        )
+
+    def _import_sbom(self, file):
+        return file_upload_observations(
+            FileUploadParameters(
+                product=Product.objects.get(id=1),
+                branch=None,
+                file=file,
+                service_name="",
+                docker_image_name_tag="",
+                endpoint_url="",
+                kubernetes_cluster="",
+                kubernetes_namespace="",
+                kubernetes_resource_type="",
+                kubernetes_resource_name="",
+                suppress_licenses=False,
+                sbom=True,
+            )
+        )
 
     def _file_upload_observations(
         self,
@@ -1861,7 +1992,7 @@ class TestFileUploadObservations(BaseTestCase):
             )
             self.assertEqual(license_components[1].component_purl_type, "pypi")
             self.assertEqual(license_components[1].component_cpe, "")
-            dependencies = """SecObserve:1.71.0 --> argon2-cffi:23.1.0
+            dependencies = """SecObserve:1.72.0 --> argon2-cffi:23.1.0
 argon2-cffi:23.1.0 --> argon2-cffi-bindings:21.2.0"""
             self.assertEqual(license_components[1].component_dependencies, dependencies)
             self.assertEqual(license_components[1].effective_spdx_license, License.objects.get(spdx_id="MIT"))
@@ -2847,6 +2978,152 @@ class APIImportObservation(BaseTestCase):
         self.assertEqual(branch.last_import, branch_in_db.last_import)
 
 
+class TestImportCrossScannerDeduplication(BaseTestCase):
+    @classmethod
+    def setUpTestData(cls):
+        Observation.objects.all().delete()
+        call_command("loaddata", "unittests/fixtures/import_observations_fixtures.json", verbosity=0)
+        Rule.objects.all().delete()
+        settings = Settings.load()
+        settings.feature_cross_scanner_deduplication = True
+        settings.save()
+
+    def setUp(self):
+        super().setUp()
+        self.product = Product.objects.get(id=1)
+        self.branch = Branch.objects.get(id=1)
+
+        patcher = patch("application.commons.services.global_request.get_current_request")
+        patcher.start().return_value = RequestMock(User.objects.get(id=1))
+        self.addCleanup(patcher.stop)
+
+    def _import_file(self, **kwargs: str) -> tuple:
+        with open("unittests/fixtures/data_1/bandit.sarif", "r") as file:
+            return file_upload_observations(
+                FileUploadParameters(
+                    product=self.product,
+                    branch=self.branch,
+                    file=File(file),
+                    service_name="",
+                    docker_image_name_tag="",
+                    endpoint_url="",
+                    kubernetes_cluster="",
+                    kubernetes_namespace="",
+                    kubernetes_resource_type=kwargs.get("kubernetes_resource_type", ""),
+                    kubernetes_resource_name=kwargs.get("kubernetes_resource_name", ""),
+                    suppress_licenses=False,
+                    sbom=False,
+                )
+            )
+
+    def _import_and_move_to_other_scanner(self, **kwargs: str) -> int:
+        self._import_file()
+        Observation.objects.update(scanner="other_scanner", upload_filename="other.sarif", **kwargs)
+        return Observation.objects.count()
+
+    def _get_statuses(self, scanner_prefix: str) -> set[str]:
+        return set(
+            Observation.objects.filter(scanner__startswith=scanner_prefix).values_list("current_status", flat=True)
+        )
+
+    def test_resolved_observations_of_other_scanner(self):
+        number = self._import_and_move_to_other_scanner(
+            parser_status=Status.STATUS_RESOLVED, current_status=Status.STATUS_RESOLVED
+        )
+
+        self.assertEqual((number, 0, 0), self._import_file()[:3])
+
+        self.assertEqual({Status.STATUS_OPEN}, self._get_statuses("Bandit"))
+
+    def test_open_observations_of_other_scanner(self):
+        number = self._import_and_move_to_other_scanner()
+
+        self.assertEqual((0, 0, 0), self._import_file()[:3])
+
+        self.assertEqual(number, Observation.objects.count())
+
+    def test_assessed_observations_of_other_scanner(self):
+        number = self._import_and_move_to_other_scanner(
+            assessment_status=Status.STATUS_FALSE_POSITIVE, current_status=Status.STATUS_FALSE_POSITIVE
+        )
+
+        self.assertEqual((0, 0, 0), self._import_file()[:3])
+
+        self.assertEqual(number, Observation.objects.count())
+
+    def test_observations_of_other_scanner_assessed_as_resolved_or_duplicate(self):
+        for status in (Status.STATUS_RESOLVED, Status.STATUS_DUPLICATE):
+            with self.subTest(status):
+                Observation.objects.all().delete()
+                number = self._import_and_move_to_other_scanner(assessment_status=status, current_status=status)
+
+                self.assertEqual((number, 0, 0), self._import_file()[:3])
+
+    def test_reappearing_observations_with_open_observations_of_other_scanner(self):
+        number = self._import_and_move_to_other_scanner(
+            parser_status=Status.STATUS_RESOLVED, current_status=Status.STATUS_RESOLVED
+        )
+        self._import_file()
+        Observation.objects.filter(scanner__startswith="Bandit").update(
+            parser_status=Status.STATUS_RESOLVED, current_status=Status.STATUS_RESOLVED
+        )
+        Observation.objects.filter(scanner="other_scanner").update(
+            parser_status=Status.STATUS_OPEN, current_status=Status.STATUS_OPEN
+        )
+
+        self.assertEqual((0, 0, 0), self._import_file()[:3])
+
+        self.assertEqual(2 * number, Observation.objects.count())
+        self.assertEqual({Status.STATUS_RESOLVED}, self._get_statuses("Bandit"))
+
+    def test_reappearing_observations_without_other_scanner(self):
+        self._import_file()
+        number = Observation.objects.update(parser_status=Status.STATUS_RESOLVED, current_status=Status.STATUS_RESOLVED)
+
+        self.assertEqual((0, number, 0), self._import_file()[:3])
+
+        self.assertEqual({Status.STATUS_OPEN}, self._get_statuses("Bandit"))
+
+    def test_observations_of_same_file_with_other_scanner_version(self):
+        self._import_file(kubernetes_resource_type="Deployment", kubernetes_resource_name="web")
+        number = Observation.objects.update(scanner="Bandit / 0.0.1")
+
+        numbers = self._import_file(kubernetes_resource_type="ServiceAccount", kubernetes_resource_name="web")
+
+        self.assertEqual((number, 0, number), numbers[:3])
+
+    @patch("application.import_observations.parsers.dependency_track.parser.DependencyTrack.check_connection")
+    @patch("application.import_observations.parsers.dependency_track.parser.DependencyTrack.get_observations")
+    def test_open_observations_of_other_api_configuration(self, mock_get_observations, mock_check_connection):
+        mock_check_connection.return_value = True, [], {}
+
+        numbers = []
+        for name in ("1", "2"):
+            observation = Observation(
+                title="observation", scanner=f"scanner_{name}", parser_severity=Severity.SEVERITY_HIGH
+            )
+            mock_get_observations.return_value = [observation], observation.scanner
+            numbers.append(
+                api_import_observations(
+                    ApiImportParameters(
+                        api_configuration=Api_Configuration(
+                            name=f"configuration_{name}", product=self.product, parser=Parser.objects.get(id=3)
+                        ),
+                        branch=self.branch,
+                        service_name="",
+                        docker_image_name_tag="",
+                        endpoint_url="",
+                        kubernetes_cluster="",
+                        kubernetes_namespace="",
+                        kubernetes_resource_type="",
+                        kubernetes_resource_name="",
+                    )
+                )
+            )
+
+        self.assertEqual([(1, 0, 0), (0, 0, 0)], numbers)
+
+
 class TestDeduplicateCrossScanner(BaseTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -2884,7 +3161,7 @@ class TestDeduplicateCrossScanner(BaseTestCase):
     def test_deduplicate_cross_scanner_disabled(self, mock_logger):
         """Test when feature is disabled, returns False without checking DB."""
         settings = type("Settings", (), {"feature_cross_scanner_deduplication": False})()
-        cross_scanner_observations = _get_cross_scanner_observations(self.product_1, self.branch_1, settings)
+        cross_scanner_observations = _get_cross_scanner_observations(None, settings)
         result = _deduplicate_cross_scanner(self.observation, cross_scanner_observations)
 
         self.assertIsNone(cross_scanner_observations)
@@ -2922,12 +3199,19 @@ class TestGetCrossScannerObservations(BaseTestCase):
 
     def test_get_cross_scanner_observations(self):
         settings = type("Settings", (), {"feature_cross_scanner_deduplication": True})()
+        Observation.objects.update(current_status=Status.STATUS_OPEN)
         observation = Observation.objects.select_related("product", "branch").get(id=1)
 
+        import_parameters = MagicMock(
+            product=observation.product,
+            branch=observation.branch,
+            service=None,
+            filename="other_file",
+            api_configuration_name="",
+        )
+
         with CaptureQueriesContext(connection) as queries:
-            cross_scanner_observations = _get_cross_scanner_observations(
-                observation.product, observation.branch, settings
-            )
+            cross_scanner_observations = _get_cross_scanner_observations(import_parameters, settings)
 
         self.assertEqual(1, len(queries))
         self.assertEqual(

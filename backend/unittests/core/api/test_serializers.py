@@ -8,6 +8,7 @@ from application.access_control.models import Authorization_Group, User
 from application.authorization.services.roles_permissions import Permissions, Roles
 from application.commons.models import Settings
 from application.core.api.serializers_observation import (
+    ObservationBulkMarkDuplicatesSerializer,
     ObservationCreateSerializer,
     ObservationLogApprovalBaseSerializer,
     ObservationLogApprovalSerializer,
@@ -20,7 +21,9 @@ from application.core.api.serializers_product import (
     NestedProductListSerializer,
     NestedProductSerializer,
     ProductAuthorizationGroupMemberSerializer,
+    ProductGroupListSerializer,
     ProductGroupSerializer,
+    ProductListSerializer,
     ProductMemberSerializer,
     ProductSerializer,
 )
@@ -41,32 +44,50 @@ from unittests.base_test_case import BaseTestCase
 
 
 class TestProductSerializer(BaseTestCase):
+    SECRETS = {
+        "issue_tracker_api_key": "secret-token",
+        "notification_ms_teams_webhook": "https://msteams.example.com/secret",
+        "notification_slack_webhook": "https://slack.example.com/secret",
+    }
+
+    def _set_secrets(self, product):
+        for field, value in self.SECRETS.items():
+            setattr(product, field, value)
+        product.repository_default_branch = None
+        product.save()
+
     @patch("application.core.api.serializers_product.user_has_permission")
-    def test_issue_tracker_api_key_hidden_without_edit(self, mock_permissions):
-        self.product_1.issue_tracker_api_key = "secret-token"
-        self.product_1.repository_default_branch = None
-        self.product_1.save()
+    def test_secrets_hidden_without_edit(self, mock_permissions):
+        self._set_secrets(self.product_1)
 
         mock_permissions.return_value = False
-        data = ProductSerializer(self.product_1).data
-        self.assertNotIn("issue_tracker_api_key", data)
+        for serializer in (
+            ProductSerializer,
+            ProductListSerializer,
+            ProductGroupSerializer,
+            ProductGroupListSerializer,
+        ):
+            with self.subTest(serializer=serializer.__name__):
+                self.assertFalse(self.SECRETS.keys() & serializer(self.product_1).data.keys())
 
         mock_permissions.return_value = True
         data = ProductSerializer(self.product_1).data
-        self.assertEqual("secret-token", data["issue_tracker_api_key"])
-        mock_permissions.assert_has_calls(
-            [call(self.product_1, Permissions.Product_Edit), call(self.product_1, Permissions.Product_Edit)]
-        )
+        self.assertEqual(self.SECRETS, {field: data[field] for field in self.SECRETS})
+        data = ProductGroupSerializer(self.product_1).data
+        self.assertEqual("https://msteams.example.com/secret", data["notification_ms_teams_webhook"])
+        self.assertEqual("https://slack.example.com/secret", data["notification_slack_webhook"])
+
+        for permission_call in mock_permissions.call_args_list:
+            self.assertEqual(call(self.product_1, Permissions.Product_Edit), permission_call)
 
     @patch("application.core.api.serializers_product.get_product_permissions_for_user")
-    def test_issue_tracker_api_key_hidden_in_nested_serializers(self, mock_permissions):
+    def test_secrets_hidden_in_nested_serializers(self, mock_permissions):
         mock_permissions.return_value = {Permissions.Product_View, Permissions.Product_Edit}
-        self.product_1.issue_tracker_api_key = "secret-token"
-        self.product_1.repository_default_branch = None
-        self.product_1.save()
+        self._set_secrets(self.product_1)
 
-        self.assertNotIn("issue_tracker_api_key", NestedProductSerializer(self.product_1).data)
-        self.assertNotIn("issue_tracker_api_key", NestedProductListSerializer(self.product_1).data)
+        for serializer in (NestedProductSerializer, NestedProductListSerializer):
+            with self.subTest(serializer=serializer.__name__):
+                self.assertFalse(self.SECRETS.keys() & serializer(self.product_1).data.keys())
 
     @patch("application.core.api.serializers_product.user_has_permission")
     def test_update_keeps_change_timestamps(self, mock_permissions):
@@ -402,7 +423,9 @@ class TestBranchSerializer(BaseTestCase):
 
         self.assertEqual("https://example.com", validated_data["repository_prefix"])
 
-    def test_validate_notification_msteams_slack_invalid(self):
+    @patch("application.core.api.serializers_product.user_has_permission")
+    def test_validate_notification_msteams_slack_invalid(self, mock_permissions):
+        mock_permissions.return_value = True
         product = Product()
         product.name = "Test Product"
         product.notification_ms_teams_webhook = "invalid_url"
@@ -1056,6 +1079,14 @@ class TestObservationLogBulkApprovalSerializer(BaseTestCase):
                 self.assertEqual(valid, ObservationLogBulkApprovalSerializer(data=data).is_valid())
 
 
+class TestObservationBulkMarkDuplicatesSerializer(BaseTestCase):
+    def test_potential_duplicates_must_not_be_empty(self):
+        for potential_duplicates, valid in [([], False), ([1], True)]:
+            with self.subTest(potential_duplicates=potential_duplicates):
+                data = {"observation_id": 1, "potential_duplicates": potential_duplicates}
+                self.assertEqual(valid, ObservationBulkMarkDuplicatesSerializer(data=data).is_valid())
+
+
 class TestObservationLogApprovalBaseSerializer(BaseTestCase):
     """Tests for the shared _validate_approval method of ObservationLogApprovalBaseSerializer"""
 
@@ -1288,6 +1319,47 @@ class TestObservationUpdateSerializer(BaseTestCase):
         product.refresh_from_db()
         self.assertEqual(0, Observation_Log.objects.filter(observation=observation).count())
         self.assertGreater(product.last_observation_change, last_change)
+
+    def test_docker_image_digest(self):
+        product = Product.objects.create(name="product")
+        parser, _ = Parser.objects.get_or_create(
+            name="Manual", defaults={"type": Parser_Type.TYPE_MANUAL, "source": Parser_Source.SOURCE_MANUAL}
+        )
+        # The frontend sends name_tag unchanged, unless the name or the tag have been changed
+        for tag, name_tag, expected_name_tag, expected_digest in (
+            ("1.2", "app:1.2@sha256:abc", "app:1.2@sha256:abc", "sha256:abc"),
+            ("1.3", "", "app:1.3", ""),
+        ):
+            with self.subTest(tag=tag):
+                observation = Observation.objects.create(
+                    title="observation",
+                    product=product,
+                    parser=parser,
+                    parser_severity=Severity.SEVERITY_HIGH,
+                    parser_status=Status.STATUS_OPEN,
+                    import_last_seen=timezone.now(),
+                    origin_docker_image_name_tag="app:1.2@sha256:abc",
+                )
+
+                serializer = ObservationUpdateSerializer(
+                    observation,
+                    data={
+                        "title": "changed",
+                        "parser_severity": Severity.SEVERITY_HIGH,
+                        "origin_docker_image_name": "app",
+                        "origin_docker_image_tag": tag,
+                        "origin_docker_image_name_tag": name_tag,
+                    },
+                    partial=True,
+                )
+                self.assertTrue(serializer.is_valid(), serializer.errors)
+                serializer.save()
+
+                observation.refresh_from_db()
+                self.assertEqual("app", observation.origin_docker_image_name)
+                self.assertEqual(tag, observation.origin_docker_image_tag)
+                self.assertEqual(expected_name_tag, observation.origin_docker_image_name_tag)
+                self.assertEqual(expected_digest, observation.origin_docker_image_digest)
 
 
 class TestObservationCreateSerializerWebhook(BaseTestCase):

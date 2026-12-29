@@ -8,6 +8,7 @@ from rest_framework.serializers import (
     BooleanField,
     CharField,
     DateField,
+    DateTimeField,
     IntegerField,
     ListField,
     ModelSerializer,
@@ -272,9 +273,12 @@ class ProductCoreSerializer(ModelSerializer):
     def to_representation(self, instance: Product) -> dict[str, Any]:
         data = super().to_representation(instance)
 
-        # Only users who can edit a product are allowed to see the issue tracker API key
+        # Only users who can edit a product are allowed to see its secrets,
+        # whoever has a webhook URL can post to the channel
         if not user_has_permission(instance, Permissions.Product_Edit):
             data.pop("issue_tracker_api_key", None)
+            data.pop("notification_ms_teams_webhook", None)
+            data.pop("notification_slack_webhook", None)
 
         data["observation_notification_status_list"] = (
             instance.observation_notification_statuses.split(",") if instance.observation_notification_statuses else []
@@ -725,6 +729,8 @@ class NestedProductSerializer(ModelSerializer):
             "assessment_approvers",
             "assessment_approver_authorization_groups",
             "issue_tracker_api_key",
+            "notification_ms_teams_webhook",
+            "notification_slack_webhook",
         ]
 
     def get_permissions(self, product: Product) -> Optional[set[Permissions]]:
@@ -762,6 +768,8 @@ class NestedProductListSerializer(ModelSerializer):
             "assessment_approver_authorization_groups",
             "is_product_group",
             "issue_tracker_api_key",
+            "notification_ms_teams_webhook",
+            "notification_slack_webhook",
             "new_observations_in_review",
         ]
 
@@ -887,6 +895,8 @@ class ProductApiTokenSerializer(Serializer):
     role = IntegerField(validators=[MinValueValidator(1), MaxValueValidator(5)])
     name = CharField(max_length=32)
     expiration_date = DateField(required=False, allow_null=True)
+    created = DateTimeField(read_only=True, allow_null=True)
+    last_used = DateTimeField(read_only=True, allow_null=True)
 
 
 class SecurityGateCountSerializer(Serializer):

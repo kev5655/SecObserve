@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import {
     ChipField,
     Datagrid,
+    FunctionField,
     ListContextProvider,
     ResourceContextProvider,
     TextField,
@@ -41,16 +42,22 @@ const PotentialDuplicatesList = ({ observation }: PotentialDuplicatesListProps) 
         resource: "potential_duplicates",
         sort: { field: "potential_duplicate_observation.current_severity", order: "ASC" },
         disableSyncWithLocation: false,
-        storeKey: "potential_duplicates",
+        storeKey: false,
     });
 
     if (listContext.isLoading) {
         return <div>Loading...</div>;
     }
 
+    // With storeKey: false, the onSelectAll of react-admin writes to a separate state and doesn't change the selection
+    const onSelectAll = async () => {
+        const potentialDuplicates = (await listContext.getData?.({ maxResults: 250 })) ?? [];
+        listContext.onSelect(potentialDuplicates.map(({ id }) => id));
+    };
+
     return (
         <ResourceContextProvider value="potential_duplicates">
-            <ListContextProvider value={listContext}>
+            <ListContextProvider value={{ ...listContext, onSelectAll }}>
                 <WithListContext
                     render={({ data, sort }) => (
                         <Datagrid
@@ -84,9 +91,14 @@ const PotentialDuplicatesList = ({ observation }: PotentialDuplicatesListProps) 
                                 data,
                                 sort
                             ) && (
-                                <TextField
+                                <FunctionField
                                     source="potential_duplicate_observation.origin_docker_image_name_tag_short"
                                     label="Container"
+                                    render={(record) =>
+                                        record.potential_duplicate_observation.origin_docker_image_name_tag_short.split(
+                                            "@"
+                                        )[0]
+                                    }
                                     sx={{ wordBreak: "break-word" }}
                                 />
                             )}
